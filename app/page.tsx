@@ -2,6 +2,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import Image from "next/image";
+import PlatformStats from "@/components/landing/PlatformStats";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://gs-school.vercel.app"),
@@ -280,7 +281,10 @@ export default function LandingPage() {
           <span className="text-[#b38b49]">◆</span>
           <span>PROGRESS REPORTING</span>
         </div>
-      </section>
+           </section>
+
+      {/* PLATFORM STATISTICS */}
+      <PlatformStats />
 
       {/* FEATURES */}
       <section
