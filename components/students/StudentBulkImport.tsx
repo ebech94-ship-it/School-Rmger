@@ -25,6 +25,7 @@ type ImportRow = {
   admissionNumber: string;
   fullName: string;
   gender: string;
+    dateOfBirth: string;
 };
 
 type Props = {
@@ -35,7 +36,7 @@ type Props = {
   onImported: () => void;
 };
 
-function parseCSV(text: string): string[][] {
+function parseCSV(text: string, delimiter = ","): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
@@ -49,7 +50,7 @@ function parseCSV(text: string): string[][] {
       i++;
     } else if (char === '"') {
       insideQuotes = !insideQuotes;
-    } else if (char === "," && !insideQuotes) {
+  } else if (char === delimiter && !insideQuotes) {
       row.push(cell.trim());
       cell = "";
     } else if ((char === "\n" || char === "\r") && !insideQuotes) {
@@ -75,6 +76,48 @@ function findColumn(headers: string[], names: string[]) {
   );
 }
 
+function parseStudentRows(text: string): ImportRow[] {
+  const firstLine = text.split(/\r?\n/)[0] || "";
+  const delimiter = firstLine.includes("\t") ? "\t" : ",";
+  const parsed = parseCSV(text, delimiter);
+
+  if (parsed.length < 2) {
+    throw new Error("Provide a header row and at least one student.");
+  }
+
+  const headers = parsed[0].map((header) =>
+    header.replace(/^\uFEFF/, "").trim()
+  );
+
+  const admissionIndex = findColumn(headers, [
+    "admissionnumber", "admissionno", "admission",
+    "registrationnumber", "regnumber", "matriculenumber",
+    "matricule",
+  ]);
+
+  const nameIndex = findColumn(headers, [
+    "fullname", "studentname", "name", "names",
+  ]);
+
+  const genderIndex = findColumn(headers, ["gender", "sex"]);
+
+  const dobIndex = findColumn(headers, [
+    "dateofbirth", "dob", "birthdate", "dateborn",
+  ]);
+
+  if (admissionIndex < 0 || nameIndex < 0) {
+    throw new Error(
+      "Include Admission Number and Full Name headings."
+    );
+  }
+
+  return parsed.slice(1).map((record) => ({
+    admissionNumber: record[admissionIndex] || "",
+    fullName: record[nameIndex] || "",
+    gender: genderIndex >= 0 ? record[genderIndex] || "" : "",
+    dateOfBirth: dobIndex >= 0 ? record[dobIndex] || "" : "",
+  }));
+}
 export default function StudentBulkImport({
   schoolId,
   selectedYear,
@@ -88,6 +131,7 @@ export default function StudentBulkImport({
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  const [pastedText, setPastedText] = useState("");
 
   const selectedClass = classes.find(
     (schoolClass) => schoolClass.id === classId
@@ -130,79 +174,45 @@ export default function StudentBulkImport({
     });
   }, [rows, existingStudents]);
 
+  const warnings = useMemo(
+  () =>
+    rows.map((row) =>
+      row.dateOfBirth.trim()
+        ? []
+        : ["Date of birth not provided"]
+    ),
+  [rows]
+);
+
   const validCount = validation.filter((issues) => issues.length === 0).length;
   const invalidCount = rows.length - validCount;
 
-  async function handleFile(file?: File) {
-    setError("");
-    setMessage("");
-    setRows([]);
-    setFileName("");
+ async function handleFile(file?: File) {
+  setError("");
+  setMessage("");
+  setRows([]);
+  setFileName("");
 
-    if (!file) return;
+  if (!file) return;
 
-    if (!file.name.toLowerCase().endsWith(".csv")) {
-      setError(
-        "Unsupported file. This importer currently accepts CSV files only."
-      );
-      return;
-    }
-
-    try {
-      const text = await file.text();
-      const parsed = parseCSV(text);
-
-      if (parsed.length < 2) {
-        setError("The CSV must contain a header row and at least one student.");
-        return;
-      }
-
-      const headers = parsed[0].map((header) =>
-        header.replace(/^\uFEFF/, "").trim()
-      );
-
-      const admissionIndex = findColumn(headers, [
-        "admissionnumber",
-        "admissionno",
-        "admission",
-        "registrationnumber",
-        "regnumber",
-        "matriculenumber",
-        "matricule",
-      ]);
-
-      const nameIndex = findColumn(headers, [
-        "fullname",
-        "studentname",
-        "name",
-        "names",
-      ]);
-
-      const genderIndex = findColumn(headers, ["gender", "sex"]);
-
-      if (admissionIndex < 0 || nameIndex < 0) {
-        setError(
-          "Required columns not found. Your CSV needs Admission Number and Full Name columns."
-        );
-        return;
-      }
-
-      const imported = parsed.slice(1).map((record) => ({
-        admissionNumber: record[admissionIndex] || "",
-        fullName: record[nameIndex] || "",
-        gender:
-          genderIndex >= 0 && record[genderIndex]
-            ? record[genderIndex]
-            : "Male",
-      }));
-
-      setRows(imported);
-      setFileName(file.name);
-      setMessage(`${imported.length} student records loaded for review.`);
-    } catch {
-      setError("Could not read this CSV file.");
-    }
+  if (!/\.(csv|txt)$/i.test(file.name)) {
+    setError("Unsupported file. This importer accepts CSV and TXT files.");
+    return;
   }
+
+  try {
+    const text = await file.text();
+    const imported = parseStudentRows(text);
+
+    setRows(imported);
+    setFileName(file.name);
+    setMessage(`${imported.length} student records loaded for review.`);
+  } catch (err) {
+    setError(
+      err instanceof Error ? err.message : "Could not read this file."
+    );
+  }
+}
 
   function updateRow(
     index: number,
@@ -280,6 +290,7 @@ export default function StudentBulkImport({
                 ? "Female"
                 : "Male"
               : "Male",
+                dateOfBirth: row.dateOfBirth || "",
             status: "active",
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -369,6 +380,80 @@ export default function StudentBulkImport({
         </div>
       </div>
 
+      <div className="mt-5">
+        <label className="mb-2 block text-sm font-semibold text-slate-700">
+          Or paste a student list copied from Excel or another table
+        </label>
+
+        <textarea
+          value={pastedText}
+          onChange={(e) => setPastedText(e.target.value)}
+          rows={5}
+          placeholder={"Admission Number\tFull Name\tGender\tDate of Birth"}
+          className="w-full rounded-xl border border-slate-300 p-3 text-sm"
+        />
+
+        <button
+          type="button"
+          onClick={() => {
+            try {
+              const imported = parseStudentRows(pastedText);
+              setRows(imported);
+              setFileName("Pasted student list");
+              setError("");
+              setMessage(`${imported.length} student records loaded for review.`);
+            } catch (err) {
+              setError(
+                err instanceof Error
+                  ? err.message
+                  : "Could not read pasted information."
+              );
+            }
+          }}
+          disabled={!pastedText.trim()}
+          className="mt-2 rounded-lg bg-blue-800 px-5 py-3 font-semibold text-white disabled:opacity-50"
+        >
+          Prepare pasted list
+        </button>
+      </div>
+
+      <div className="mt-5">
+  <label className="mb-2 block text-sm font-semibold text-slate-700">
+    Or paste a student list copied from Excel or another table
+  </label>
+
+  <textarea
+    value={pastedText}
+    onChange={(e) => setPastedText(e.target.value)}
+    rows={5}
+    placeholder={"Admission Number\tFull Name\tGender\tDate of Birth"}
+    className="w-full rounded-xl border border-slate-300 p-3 text-sm"
+  />
+
+  <button
+    type="button"
+    onClick={() => {
+      try {
+        const imported = parseStudentRows(pastedText);
+        setRows(imported);
+        setFileName("Pasted student list");
+        setError("");
+        setMessage(`${imported.length} student records loaded for review.`);
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Could not read pasted information."
+        );
+      }
+    }}
+    disabled={!pastedText.trim()}
+    className="mt-2 rounded-lg bg-blue-800 px-5 py-3 font-semibold text-white disabled:opacity-50"
+  >
+    Prepare pasted list
+  </button>
+</div>
+
       {fileName && (
         <p className="mt-3 text-sm text-slate-600">
           Selected file: <strong>{fileName}</strong>
@@ -417,6 +502,7 @@ export default function StudentBulkImport({
                   <th className="p-3">Admission number</th>
                   <th className="p-3">Full name</th>
                   <th className="p-3">Gender</th>
+                  <th className="p-3">Date of Birth</th>
                   <th className="p-3">Validation</th>
                 </tr>
               </thead>
@@ -453,6 +539,16 @@ export default function StudentBulkImport({
                         <option>Female</option>
                       </select>
                     </td>
+                    <td className="p-2">
+  <input
+    type="date"
+    value={row.dateOfBirth}
+    onChange={(e) =>
+      updateRow(index, "dateOfBirth", e.target.value)
+    }
+    className="w-full rounded-lg border border-slate-300 p-2"
+  />
+</td>
                     <td className="p-3">
                       {validation[index].length === 0 ? (
                         <span className="font-semibold text-green-700">Valid</span>
@@ -461,6 +557,12 @@ export default function StudentBulkImport({
                           {validation[index].join("; ")}
                         </span>
                       )}
+
+  {warnings[index].length > 0 && (
+    <p className="mt-1 text-amber-700">
+      {warnings[index].join("; ")}
+    </p>
+  )}
                     </td>
                   </tr>
                 ))}

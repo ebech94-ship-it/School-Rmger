@@ -127,6 +127,19 @@ if (accessStatus === "denied") {
   return (
     <main className="min-h-screen bg-[#f4f6fa] px-4 py-10 sm:px-6">
       <div className="mx-auto max-w-3xl">
+
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-xl font-bold text-slate-900">
+            School Onboarding
+          </h1>
+
+          <Link
+            href="/register-school/subscriptions"
+            className="rounded-lg bg-blue-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-900"
+          >
+            Subscription Management →
+          </Link>
+        </div>
         <Link href="/" className="text-sm font-semibold text-slate-500 hover:text-blue-600">
           ← Back to home
         </Link>

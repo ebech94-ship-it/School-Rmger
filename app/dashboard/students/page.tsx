@@ -33,6 +33,8 @@ type Student = {
   admissionNumber: string;
   fullName: string;
   gender: string;
+  dateOfBirth?: string;
+  photoURL?: string;
   status: "active" | "transferred" | "withdrawn" | "graduated";
 };
 
@@ -59,6 +61,12 @@ const [studentsLoaded, setStudentsLoaded] = useState(false);
 
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
+const [profileStudent, setProfileStudent] = useState<Student | null>(null);
+ const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
+const [showBulkIdPreview, setShowBulkIdPreview] = useState(false);
+ 
+  const [showIdCard, setShowIdCard] = useState(false);
+  
   const [enrollmentData, setEnrollmentData] = useState<{
   yearId: string;
   records: Enrollment[];
@@ -72,6 +80,7 @@ const [studentsLoaded, setStudentsLoaded] = useState(false);
   const [admissionNumber, setAdmissionNumber] = useState("");
   const [fullName, setFullName] = useState("");
   const [gender, setGender] = useState("Male");
+  const [dateOfBirth, setDateOfBirth] = useState("");
   const [classId, setClassId] = useState("");
 
   const [showBulkImport, setShowBulkImport] = useState(false);
@@ -231,13 +240,15 @@ setClassesLoaded(true);
     const stopStudents = onSnapshot(
       collection(db, "schools", schoolId, "students"),
       (snapshot) => {
-        const records = snapshot.docs.map((item) => ({
-          id: item.id,
-          admissionNumber: item.data().admissionNumber || "",
-          fullName: item.data().fullName || "",
-          gender: item.data().gender || "",
-          status: item.data().status || "active",
-        })) as Student[];
+       const records = snapshot.docs.map((item) => ({
+  id: item.id,
+  admissionNumber: item.data().admissionNumber || "",
+  fullName: item.data().fullName || "",
+  gender: item.data().gender || "",
+  dateOfBirth: item.data().dateOfBirth || "",
+  photoURL: item.data().photoURL || "",
+  status: item.data().status || "active",
+})) as Student[];
 
         records.sort((a, b) => a.fullName.localeCompare(b.fullName));
        setStudents(records);
@@ -302,8 +313,18 @@ const classListRows = studentRows
       undefined,
       { sensitivity: "base" }
     )
-  );
 
+  );
+const selectedStudentRows = studentRows.filter(
+  (row) =>
+    row.student &&
+    selectedStudentIds.includes(row.student.id)
+);
+
+const selectedIdCardPages = Array.from(
+  { length: Math.ceil(selectedStudentRows.length / 8) },
+  (_, index) => selectedStudentRows.slice(index * 8, index * 8 + 8)
+);
   const filteredStudents = studentRows.filter((row) => {
     const student = row.student!;
 
@@ -353,6 +374,7 @@ const classListRows = studentRows
     setAdmissionNumber(student.admissionNumber);
     setFullName(student.fullName);
     setGender(student.gender);
+    setDateOfBirth(student.dateOfBirth || "");
     setClassId(currentClassId);
     setShowForm(true);
     setError("");
@@ -409,6 +431,7 @@ const classListRows = studentRows
         admissionNumber: normalizedAdmission,
         fullName: fullName.trim(),
         gender,
+        dateOfBirth: dateOfBirth || "",
         updatedAt: serverTimestamp(),
       };
 
@@ -494,6 +517,7 @@ const classListRows = studentRows
   setMessage("Student registered successfully.");
 }
       resetForm();
+      setDateOfBirth("");
     } catch {
       setError("Could not save the student. Please try again.");
     } finally {
@@ -535,6 +559,53 @@ const classListRows = studentRows
   const activeClasses = classes.filter(
     (item) => item.status === "active"
   );
+
+
+async function handleStudentPhotoUpload(file: File) {
+  if (!profileStudent || !schoolId) return;
+
+  if (!file.type.startsWith("image/")) {
+    alert("Please select an image.");
+    return;
+  }
+
+  if (file.size > 5 * 1024 * 1024) {
+    alert("Image must be smaller than 5 MB.");
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("upload_preset", "godspeed_public_images");
+  formData.append("folder", "gs-scholar/students");
+
+  try {
+    const response = await fetch(
+      "https://api.cloudinary.com/v1_1/devp5mty0/image/upload",
+      { method: "POST", body: formData }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error?.message || "Photo upload failed.");
+    }
+
+    await updateDoc(
+      doc(db, "schools", schoolId, "students", profileStudent.id),
+      { photoURL: result.secure_url }
+    );
+
+    setProfileStudent((previous) =>
+      previous ? { ...previous, photoURL: result.secure_url } : null
+    );
+
+    alert("Student photograph uploaded successfully.");
+  } catch (error) {
+    alert(error instanceof Error ? error.message : "Photo upload failed.");
+  }
+}
+
 
   return (
     <main className="mx-auto w-full max-w-7xl space-y-7 px-4 py-6 sm:px-6 lg:px-8">
@@ -727,6 +798,17 @@ const classListRows = studentRows
                     </select>
                   </div>
 
+<div>
+  <label className="mb-2 block text-base font-semibold text-slate-800">
+    Date of Birth (optional)
+  </label>
+  <input
+    type="date"
+    value={dateOfBirth}
+    onChange={(e) => setDateOfBirth(e.target.value)}
+    className="min-h-14 w-full rounded-xl border-2 border-slate-300 px-4 text-base"
+  />
+</div>
                   <div>
                     <label className="mb-2 block text-base font-semibold text-slate-800">
                       Class for {years.find((year) => year.id === selectedYear)?.name}
@@ -835,12 +917,57 @@ const classListRows = studentRows
                   </select>
                 </div>
               </div>
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-4">
+  <label className="flex items-center gap-2 font-semibold text-slate-700">
+    <input
+      type="checkbox"
+      checked={
+        filteredStudents.length > 0 &&
+        filteredStudents.every((row) =>
+          selectedStudentIds.includes(row.student!.id)
+        )
+      }
+      onChange={(e) => {
+        if (e.target.checked) {
+          setSelectedStudentIds((current) =>
+            Array.from(new Set([
+              ...current,
+              ...filteredStudents.map((row) => row.student!.id),
+            ]))
+          );
+        } else {
+          const visibleIds = filteredStudents.map(
+            (row) => row.student!.id
+          );
+          setSelectedStudentIds((current) =>
+            current.filter((id) => !visibleIds.includes(id))
+          );
+        }
+      }}
+    />
+    Select all filtered students
+  </label>
+
+  <span className="text-sm text-slate-600">
+    {selectedStudentIds.length} selected
+  </span>
+
+  <button
+    type="button"
+    disabled={selectedStudentIds.length === 0}
+    onClick={() => setShowBulkIdPreview(true)}
+    className="rounded-lg bg-blue-800 px-5 py-3 font-bold text-white disabled:opacity-40"
+  >
+    Preview Selected IDs
+  </button>
+</div>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full min-w-[850px] text-left text-base">
                 <thead className="bg-slate-50 text-sm text-slate-600">
                   <tr>
+                  <th className="px-5 py-4">Select</th>
                     <th className="px-5 py-4">Admission number</th>
                     <th className="px-5 py-4">Student name</th>
                     <th className="px-5 py-4">Gender</th>
@@ -856,9 +983,24 @@ const classListRows = studentRows
 
                     return (
                       <tr key={student.id} className="hover:bg-slate-50">
-                        <td className="px-5 py-5 font-semibold text-slate-700">
-                          {student.admissionNumber}
-                        </td>
+                     <td className="px-5 py-5">
+  <input
+    type="checkbox"
+    checked={selectedStudentIds.includes(student.id)}
+    onChange={(e) => {
+      setSelectedStudentIds((current) =>
+        e.target.checked
+          ? [...current, student.id]
+          : current.filter((id) => id !== student.id)
+      );
+    }}
+    className="h-5 w-5"
+  />
+</td>
+
+<td className="px-5 py-5 font-semibold text-slate-700">
+  {student.admissionNumber}
+</td>
                         <td className="px-5 py-5 font-bold text-slate-950">
                           {student.fullName}
                         </td>
@@ -880,6 +1022,16 @@ const classListRows = studentRows
                         </td>
                         <td className="px-5 py-5">
                           <div className="flex flex-wrap gap-2">
+                          <button
+  type="button"
+ onClick={() => {
+  setProfileStudent(student);
+  setShowIdCard(false);
+}}
+  className="rounded-lg bg-blue-800 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-900"
+>
+  View Profile
+</button>
                             <button
                               onClick={() =>
                                 openEditForm(student, row.enrollment.classId)
@@ -917,7 +1069,7 @@ const classListRows = studentRows
                   {filteredStudents.length === 0 && (
                     <tr>
                       <td
-                        colSpan={6}
+                        colSpan={7}
                         className="px-5 py-12 text-center text-base text-slate-600"
                       >
                         No students found for these search options.
@@ -1116,46 +1268,400 @@ const classListRows = studentRows
             </div>
           </div>
 
-          <style jsx global>{`
-            @media print {
-              body * {
-                visibility: hidden !important;
-              }
-
-              .print-area,
-              .print-area * {
-                visibility: visible !important;
-              }
-
-              .print-area {
-                position: absolute !important;
-                left: 0 !important;
-                top: 0 !important;
-                width: 100% !important;
-                padding: 15px !important;
-              }
-
-              .no-print {
-                display: none !important;
-              }
-
-              table {
-                page-break-inside: auto;
-              }
-
-              tr {
-                page-break-inside: avoid;
-              }
-
-              @page {
-                size: A4 portrait;
-                margin: 12mm;
-              }
-            }
-          `}</style>
-        </section>
+                </section>
       )}
 
+      {/* Global print styles: class list and student ID */}
+      <style jsx global>{`
+        @media print {
+          body * {
+            visibility: hidden !important;
+          }
+
+          /* Print the class list by default */
+          .print-area,
+          .print-area * {
+            visibility: visible !important;
+          }
+
+          .print-area {
+            position: absolute !important;
+            left: 0 !important;
+            top: 0 !important;
+            width: 100% !important;
+            padding: 15px !important;
+          }
+
+          /* When an ID card exists, print only the ID card */
+    /* Individual student ID */
+body:has(#student-id-card) .print-area,
+body:has(#student-id-card) .print-area *,
+body:has(#student-id-card) .bulk-id-print-area,
+body:has(#student-id-card) .bulk-id-print-area * {
+  visibility: hidden !important;
+}
+
+#student-id-card,
+#student-id-card * {
+  visibility: visible !important;
+}
+#student-id-card {
+  position: fixed !important;
+  left: 0 !important;
+  top: 0 !important;
+  width: 85.6mm !important;
+  height: 54mm !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+
+/* Bulk student IDs */
+body:has(.bulk-id-print-area):not(:has(#student-id-card)) .print-area,
+body:has(.bulk-id-print-area):not(:has(#student-id-card)) .print-area * {
+  visibility: hidden !important;
+}
+
+.bulk-id-print-area,
+.bulk-id-print-area * {
+  visibility: visible !important;
+}
+
+.bulk-id-print-area {
+  position: absolute !important;
+  left: 0 !important;
+  top: 0 !important;
+  width: 100% !important;
+}
+
+.bulk-id-page {
+  page-break-after: always;
+  break-after: page;
+}
+
+.bulk-id-page:last-child {
+  page-break-after: auto;
+  break-after: auto;
+}
+          .no-print {
+            display: none !important;
+          }
+
+          table {
+            page-break-inside: auto;
+          }
+
+          tr {
+            page-break-inside: avoid;
+          }
+        }
+
+        @page {
+          size: A4 portrait;
+          margin: 12mm;
+        }
+      `}</style>
+
+
+{showBulkIdPreview && (
+  <div className="fixed inset-0 z-[60] overflow-y-auto bg-slate-200 p-3 sm:p-6">
+    <div className="no-print sticky top-0 z-20 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white p-4 shadow">
+      <div>
+        <h2 className="font-bold text-slate-900">Student ID Cards Preview</h2>
+        <p className="text-sm text-slate-600">
+          {selectedStudentRows.length} students selected · 8 cards per A4 page
+        </p>
+      </div>
+
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => window.print()}
+          className="rounded-lg bg-blue-800 px-5 py-3 font-bold text-white"
+        >
+          Print Selected IDs
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowBulkIdPreview(false)}
+          className="rounded-lg border px-5 py-3 font-semibold"
+        >
+          Close
+        </button>
+      </div>
+    </div>
+
+    <div className="bulk-id-print-area mx-auto max-w-[210mm] bg-white p-[12mm]">
+      {selectedIdCardPages.map((page, pageIndex) => (
+        <div
+          key={pageIndex}
+          className="bulk-id-page grid grid-cols-2 justify-items-center gap-x-[30mm] gap-y-[10mm]"
+        >
+          {page.map((row) => {
+            const student = row.student!;
+
+            return (
+              <div
+                key={student.id}
+                className="flex h-[54mm] w-[85.6mm] overflow-hidden border-2 border-blue-900 bg-white"
+              >
+                <div className="flex w-[32%] items-center justify-center bg-blue-900 p-2">
+                  {student.photoURL ? (
+                    <img
+                      src={student.photoURL}
+                      alt={student.fullName}
+                      className="h-24 w-full rounded-md object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-20 w-20 items-center justify-center rounded-full bg-white text-3xl font-bold text-blue-900">
+                      {student.fullName.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-1 flex-col justify-center p-3 text-slate-900">
+                  <p className="text-[9px] font-bold uppercase text-blue-900">
+                    {schoolName || "School"}
+                  </p>
+
+                  <p className="mt-2 text-sm font-extrabold leading-tight">
+                    {student.fullName}
+                  </p>
+
+                  <p className="mt-2 text-[10px]">
+                    Admission: {student.admissionNumber}
+                  </p>
+
+                  <p className="text-[10px]">
+                    DOB: {student.dateOfBirth || "Not provided"}
+                  </p>
+
+                  <p className="text-[10px]">
+                    Class: {row.className}
+                  </p>
+
+                  <p className="mt-auto text-[8px] font-bold text-blue-900">
+                    STUDENT ID CARD
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  </div>
+)}
+      {profileStudent && (
+  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
+      <div className="flex items-center justify-between">
+        <h2 className="text-xl font-bold text-slate-900">
+          Student Profile
+        </h2>
+
+        <button
+          type="button"
+         onClick={() => {
+  setProfileStudent(null);
+  setShowIdCard(false);
+}}
+          className="rounded-lg border px-3 py-2 text-sm font-semibold"
+        >
+          Close
+        </button>
+      </div>
+
+      <div className="mt-6 flex items-center gap-4">
+     
+{profileStudent.photoURL ? (
+  <img
+    src={profileStudent.photoURL}
+    alt={profileStudent.fullName}
+    className="h-24 w-24 rounded-xl object-cover"
+  />
+) : (
+  <div className="flex h-24 w-24 items-center justify-center rounded-xl bg-slate-100 text-3xl font-bold text-slate-500">
+    {profileStudent.fullName.charAt(0).toUpperCase()}
+  </div>
+)}
+
+<div>
+ 
+
+  <h3 className="mt-3 text-lg font-bold text-slate-900">
+    {profileStudent.fullName}
+  </h3>
+  <p className="text-sm text-slate-500">
+    {profileStudent.admissionNumber}
+  </p>
+</div>
+
+      </div>
+
+      <div className="mt-6 grid grid-cols-2 gap-4">
+  <div>
+    <p className="text-xs text-slate-500">Class</p>
+    <p className="font-semibold">
+      {studentRows.find(
+        (row) => row.student?.id === profileStudent.id
+      )?.className || "Not available"}
+    </p>
+  </div>
+        <div>
+          <p className="text-xs text-slate-500">Gender</p>
+          <p className="font-semibold">{profileStudent.gender || "Not provided"}</p>
+        </div>
+
+        <div>
+          <p className="text-xs text-slate-500">Date of Birth</p>
+          <p className="font-semibold">
+            {profileStudent.dateOfBirth || "Not provided"}
+          </p>
+        </div>
+
+        <div>
+          <p className="text-xs text-slate-500">Admission Number</p>
+          <p className="font-semibold">{profileStudent.admissionNumber}</p>
+        </div>
+
+        <div>
+          <p className="text-xs text-slate-500">Status</p>
+          <p className="font-semibold capitalize">{profileStudent.status}</p>
+        </div>
+      </div>
+
+
+<div className="mt-6 flex justify-end gap-2">
+  <label className="cursor-pointer rounded-lg bg-blue-800 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-900">
+    Take Photo
+    <input
+      type="file"
+      accept="image/*"
+      capture="user"
+      className="hidden"
+      onChange={(e) => {
+        const file = e.target.files?.[0];
+        if (file) void handleStudentPhotoUpload(file);
+        e.currentTarget.value = "";
+      }}
+    />
+  </label>
+
+  <label className="cursor-pointer rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+    Upload Photo
+    <input
+      type="file"
+      accept="image/*"
+      className="hidden"
+      onChange={(e) => {
+        const file = e.target.files?.[0];
+        if (file) void handleStudentPhotoUpload(file);
+        e.currentTarget.value = "";
+      }}
+    />
+  </label>
+</div>
+
+<div className="mt-3 flex justify-end">
+  <button
+    type="button"
+    onClick={() => setShowIdCard(!showIdCard)}
+    className="rounded-lg border border-blue-800 px-4 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50"
+  >
+    {showIdCard ? "Hide ID Preview" : "Preview Student ID"}
+  </button>
+</div>
+
+
+{showIdCard && (
+  <div className="mt-5 flex justify-center">
+    <div
+      id="student-id-card"
+      className="flex h-[54mm] w-[85.6mm] overflow-hidden rounded-xl border-2 border-blue-900 bg-white shadow-md"
+    >
+      <div className="flex w-[32%] items-center justify-center bg-blue-900 p-2">
+        {profileStudent.photoURL ? (
+          <img
+            src={profileStudent.photoURL}
+            alt="Student"
+            className="h-24 w-full rounded-md object-cover"
+          />
+        ) : (
+          <div className="flex h-20 w-20 items-center justify-center rounded-full bg-white text-3xl font-bold text-blue-900">
+            {profileStudent.fullName.charAt(0).toUpperCase()}
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-1 flex-col justify-center p-3 text-slate-900">
+        <p className="text-[9px] font-bold uppercase text-blue-900">
+          {schoolName || "School"}
+        </p>
+
+        <p className="mt-2 text-sm font-extrabold leading-tight">
+          {profileStudent.fullName}
+        </p>
+
+        <p className="mt-2 text-[10px]">
+          Admission: {profileStudent.admissionNumber}
+        </p>
+
+        <p className="text-[10px]">
+          DOB: {profileStudent.dateOfBirth || "Not provided"}
+        </p>
+
+        <p className="text-[10px]">
+          Class: {
+            studentRows.find(
+              (row) => row.student?.id === profileStudent.id
+            )?.className || "Not available"
+          }
+        </p>
+
+        <p className="mt-auto text-[8px] font-bold text-blue-900">
+          STUDENT ID CARD
+        </p>
+      </div>
+    </div>
+  </div>
+)}
+
+{showIdCard && (
+  <div className="mt-3 flex justify-end">
+    <button
+      type="button"
+      onClick={() => window.print()}
+      className="rounded-lg bg-blue-800 px-5 py-2 font-semibold text-white hover:bg-blue-900"
+    >
+      Print Student ID
+    </button>
+  </div>
+)}
+      <button
+        type="button"
+        onClick={() => {
+          const student = profileStudent;
+          const row = filteredStudents.find(
+            (item) => item.student?.id === student.id
+          );
+
+          setProfileStudent(null);
+
+          if (row) {
+            openEditForm(student, row.enrollment.classId);
+          }
+        }}
+        className="mt-6 w-full rounded-xl bg-blue-800 px-5 py-3 font-bold text-white hover:bg-blue-900"
+      >
+        Edit Profile
+      </button>
+    </div>
+  </div>
+)}
 
     </main>
   );

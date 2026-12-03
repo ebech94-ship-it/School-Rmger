@@ -13,6 +13,18 @@ import {
 } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
 
+type Subscription = {
+  studentCount?: number;
+  annualFee?: number;
+  termFee?: number;
+  termsPerYear?: number;
+  paymentOption?: "annual" | "termly";
+  totalPaid?: number;
+  outstandingBalance?: number;
+  status?: "pending" | "partially_paid" | "paid";
+  noticeSent?: boolean;
+};
+
 export default function Home() {
   const [schoolId, setSchoolId] = useState("");
   const [counts, setCounts] = useState({
@@ -21,7 +33,10 @@ export default function Home() {
     classes: 0,
     subjects: 0,
   });
-  const [academicYear, setAcademicYear] = useState("");
+ const [academicYear, setAcademicYear] = useState("");
+
+
+const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Get the logged-in user's school
@@ -101,6 +116,13 @@ export default function Home() {
           } else {
             setAcademicYear("");
           }
+              }
+      ),
+
+      onSnapshot(
+        doc(db, "schools", schoolId, "settings", "subscription"),
+        (snapshot) => {
+          setSubscription(snapshot.exists() ? snapshot.data() : null);
         }
       ),
     ];
@@ -179,6 +201,132 @@ export default function Home() {
         ))}
       </div>
 
+{subscription?.noticeSent && (
+<section className="mb-7 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+    <div>
+      <h3 className="font-bold text-[#152440]">
+        School Subscription
+      </h3>
+      <p className="mt-1 text-xs text-slate-500">
+        Your school&apos;s annual subscription and payment status
+      </p>
+    </div>
+
+    <span className={`w-fit rounded-full px-3 py-1.5 text-xs font-semibold ${
+      subscription?.status === "paid"
+        ? "bg-blue-50 text-blue-700"
+        : subscription?.status === "partially_paid"
+        ? "bg-amber-50 text-amber-700"
+        : "bg-red-50 text-red-700"
+    }`}>
+      {subscription
+        ? String(subscription.status || "pending").replace("_", " ")
+        : "Awaiting notice"}
+    </span>
+  </div>
+
+
+{subscription?.noticeSent && (
+  <section className="relative mb-7 overflow-hidden rounded-2xl border border-amber-400/40 bg-gradient-to-br from-[#101827] via-[#172944] to-[#080d18] p-4 shadow-xl shadow-slate-900/15 sm:p-5">
+    {/* Gold accent */}
+    <div className="absolute left-0 top-0 h-full w-1 bg-gradient-to-b from-amber-300 via-yellow-500 to-amber-700" />
+    <div className="pointer-events-none absolute -right-16 -top-20 h-48 w-48 rounded-full bg-blue-400/10 blur-3xl" />
+
+    <div className="relative">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-amber-300">
+            ScholarFlow · Platform Subscription
+          </p>
+          <h3 className="mt-1 text-lg font-bold text-white">
+            School Subscription
+          </h3>
+        </div>
+
+        <span
+          className={`rounded-lg border px-4 py-2 text-xs font-extrabold uppercase tracking-wider shadow-lg ${
+            subscription.status === "paid"
+              ? "border-blue-300/40 bg-blue-500/20 text-blue-200 shadow-blue-500/10"
+              : subscription.status === "partially_paid"
+              ? "border-amber-300/50 bg-amber-400/20 text-amber-200 shadow-amber-500/10"
+              : "border-red-400/50 bg-red-500/20 text-red-200 shadow-red-500/10"
+          }`}
+        >
+          {String(subscription.status || "pending").replace("_", " ")}
+        </span>
+      </div>
+
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {[
+          {
+            label: "Registered students",
+            value: String(subscription.studentCount ?? 0),
+          },
+          {
+            label: "Annual subscription",
+            value: `${Number(subscription.annualFee || 0).toLocaleString()} FCFA`,
+          },
+          {
+            label: "Per-term amount",
+            value: `${Number(subscription.termFee || 0).toLocaleString()} FCFA`,
+          },
+          {
+            label: "Amount paid",
+            value: `${Number(subscription.totalPaid || 0).toLocaleString()} FCFA`,
+          },
+        ].map((item) => (
+          <div
+            key={item.label}
+            className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-3"
+          >
+            <p className="text-[10px] font-medium text-slate-400">
+              {item.label}
+            </p>
+            <p className="mt-1 text-base font-bold text-white sm:text-lg">
+              {item.value}
+            </p>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/25 bg-black/20 px-4 py-3">
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+            Outstanding balance
+          </p>
+          <p className="mt-1 text-2xl font-extrabold tracking-tight text-white">
+            {Number(
+              subscription.outstandingBalance ??
+              Math.max(
+                0,
+                Number(subscription.annualFee || 0) -
+                  Number(subscription.totalPaid || 0)
+              )
+            ).toLocaleString()}{" "}
+            <span className="text-sm font-semibold text-amber-200">FCFA</span>
+          </p>
+        </div>
+
+        <div className="text-left sm:text-right">
+          <p className="text-[10px] text-slate-400">Payment plan</p>
+          <p className="mt-1 text-sm font-semibold text-white">
+            {subscription.paymentOption === "annual"
+              ? "Full annual payment"
+              : "Term-by-term payment"}
+          </p>
+        </div>
+      </div>
+
+      <p className="mt-3 text-[10px] text-slate-400">
+        Payment records are updated by the ScholarFlow platform administrator.
+      </p>
+    </div>
+  </section>
+)}
+
+</section>
+)}
       <div className="mb-7 grid gap-5 xl:grid-cols-[1.6fr_1fr]">
         <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
           <div className="flex items-center justify-between">
